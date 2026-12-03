@@ -62,6 +62,46 @@ Flow B "Annotator: receive conversion results"  (trigger: webhook)
                                      Authorization: Bearer <ocr indexer token>
 ```
 
+## Image transcoding (automatic on prod)
+
+Not part of the Annotator chain, but needed to see its results: the IIIF
+image server (`iiif.dl.tlu.ee`, repo `iiif-convert-and-serve`) only serves
+an image after `PUT https://iiif.dl.tlu.ee/<filename_disk>` has transcoded
+it. Until then `info.json` returns 404 with `... is neither a file nor part
+of an image sequence`. `<filename_disk>` is case-sensitive (`.JPG` and
+`.jpg` differ).
+
+Since 2026-12-02 **prod** does this automatically:
+
+```
+[file is linked to a record: new row in a *_files junction collection]
+        |
+        v
+Flow "Transcode images (auto)"  (trigger: event, action, items.create)
+  1. read_junction (item-read)  -- the new junction row
+  2. get_file_id   (exec)       -- its directus_files_id
+  3. read_file     (item-read)  -- the directus_files row
+  4. check_image   (exec)       -- stops unless the type is image/*
+  5. transcode     (request)    -- PUT https://iiif.dl.tlu.ee/<filename_disk>
+```
+
+- Junction collections: `magistraat_files`, `blackheads_guild_files`,
+  `parchment_files`, `inscriptions_files`, `handwritings_files`,
+  `fragmenta_membranea_files_1`. A new image collection has to be added to
+  the flow's trigger.
+- The item reads use full permissions, so the uploader's role does not
+  matter. No token is needed for the `PUT`.
+- Only creating a junction row triggers it. Changing the file on an existing
+  row, or setting a single-file field such as `file_cover`, does not.
+- The flow does not retry. If an image is still missing (bulk runs have
+  occasionally returned 502), repeat the `PUT`; repeating it for an already
+  transcoded image is harmless.
+- The older manual flow "Transcode images" is kept as a fallback. It runs on
+  the junction collections, some of which (e.g. `magistraat_files`) are
+  hidden in the admin UI. Relying on it alone is why newly uploaded images
+  were missing before the automatic flow existed.
+- **dev** does not have the automatic flow.
+
 ## Token/secret inventory
 
 Every token below is a **static Directus access token for a service
